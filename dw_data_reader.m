@@ -153,6 +153,9 @@ else
     statusCheck(DWStatus);
 end
 
+% If an error stops this function, close the data file so MATLAB does not keep it locked.
+closeOnExit = onCleanup(@() closeReader(DWDataLibFile)); %#ok<NASGU>
+
 %% Output DLL version
 % get version of DWDataReader dll
 version = calllib(DWDataLibFile, 'DWGetVersion');
@@ -227,6 +230,9 @@ channel_count = calllib(DWDataLibFile, 'DWGetChannelListCount');
 if channel_count==-1 % check for error
     error('DWGetChannelListCount returns -1 if there was an error.');
 end
+if channel_count==0
+    error('dw_data_reader:noChannels', 'No channels found in %s', FILE);
+end
 % fprintf('Number of channels: %d\n', channel_count);
 
 %% Channel Information, Full Speed Data, and Reduced Data
@@ -286,8 +292,10 @@ if channel_count > 0
 
             % save the data and time
             if array_size.Value > 1
-                % reshape if its an array
-                channel_list(iChannel).data = reshape(data.Value, sample_count, array_size.Value);
+                % reshape if its an array. The DLL stores all the values of sample 1, then all the values of sample 2, and
+                % so on, but MATLAB fills columns first. So reshape to [array_size x samples] and transpose to get one
+                % row per sample.
+                channel_list(iChannel).data = reshape(data.Value, array_size.Value, sample_count).';
             else
                 channel_list(iChannel).data = data.Value;
             end
@@ -317,8 +325,8 @@ if channel_count > 0
 
             % save the reduced data and time
             if array_size.Value > 1
-                % reshape if its an array
-                channel_list(iChannel).data_reduced = reshape(data_reduced.Value, sample_count_reduced.Value, array_size.Value);
+                % reshape if its an array (same order as the full speed data above)
+                channel_list(iChannel).data_reduced = reshape(data_reduced.Value, array_size.Value, sample_count_reduced.Value).';
             else
                 channel_list(iChannel).data_reduced = data_reduced.Value;
             end
@@ -386,11 +394,11 @@ if header_count > 0
         % strings are a bit different. Passing libpointer to a character array does not get updated. Therefore, we just
         % use the left hand side to pass out the character arrays
         [DWStatus, ~, name, unit, description] = calllib(DWDataLibFile, 'DWGetHeaderEntryListItem', iHeaderIndex-1, index, empty_string, empty_string, empty_string, color, array_size, MAX_CHAR_SIZE);
-        satusCheck(DWStatus);
+        statusCheck(DWStatus);
 
         % strings are a bit different. Passing libpointer to a character array does not get updated. Therefore, we just
         % use the left hand side to pass out the character arrays
-        [DWStatus, header_info] = calllib(DWDataLibFile, DWGetHeaderEntryText, index.Value, empty_string2, MAX_HEADER_CHAR_SIZE);
+        [DWStatus, header_info] = calllib(DWDataLibFile, 'DWGetHeaderEntryText', index.Value, empty_string2, MAX_HEADER_CHAR_SIZE);
 
         % fprintf('Header entry name: %s - Header entry value: %s\n', name, header_info);
 
@@ -422,6 +430,9 @@ calllib(DWDataLibFile, 'DWDeInit');
 % Note, all libpointers and libstructs must be cleared first. This is like calling free() in C.
 unloadlibrary(DWDataLibFile);
 
+
+list = channel_list(:,["name" "unit" "time" "data"]);
+end
 
 %%
 % If statusCheck() function is not working, you are using an older version of MATLAB. Copy it to a new file and save it
@@ -463,5 +474,11 @@ unloadlibrary(DWDataLibFile);
                 error('Unknown status occurred.\nDWStatus was \n %s', DWStatus);
         end
     end
-list = channel_list(:,["name" "unit" "time" "data"]);
+
+function closeReader(DWDataLibFile)
+% Close the data file and the reader. Does nothing after a normal finish, because the library is already unloaded then.
+if libisloaded(DWDataLibFile)
+    calllib(DWDataLibFile, 'DWCloseDataFile');
+    calllib(DWDataLibFile, 'DWDeInit');
+end
 end
